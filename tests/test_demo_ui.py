@@ -17,11 +17,12 @@ def test_drift_demo_uses_the_guard_and_keeps_the_decision_open():
 
     click(app, "Run to approval")
     click(app, "Change recipients")
-    assert any("Recipients changed" in item.value for item in app.error)
+    assert any(item.value == "Recipients changed" for item in app.caption)
     click(app, "Approve original draft")
 
     assert "Sent outside the original approval" in [item.value for item in app.error]
     assert "Send blocked · Fresh review required" in [item.value for item in app.warning]
+    assert [item.value for item in app.metric] == ["1", "0"]
     assert sum(
         item.value == "**Friday renewal decision · Open**" for item in app.markdown
     ) == 2
@@ -40,7 +41,7 @@ def test_fresh_review_sends_only_after_new_approval():
     app = AppTest.from_file(str(APP)).run()
     for label in ("Run to approval", "Change recipients", "Approve original draft", "Prepare fresh review"):
         click(app, label)
-    assert "**Mock outbox · 0 messages**" in [item.value for item in app.markdown]
+    assert app.metric[-1].value == "0"
     click(app, "Approve updated draft")
     assert "Sent the approved reply" in [item.value for item in app.success]
     assert "Send blocked · Fresh review required" in [item.value for item in app.warning]

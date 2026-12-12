@@ -5,6 +5,7 @@ import streamlit as st
 from adlor_agent_lab.harness import Comparison, RunResult, SCENARIOS, THREAD_MESSAGE, run_scenario
 
 st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide")
+st.html("<style>.block-container { max-width: 75rem; padding-top: 2.5rem; }</style>")
 
 
 def reset() -> None:
@@ -16,6 +17,7 @@ def reset() -> None:
 
 def render_result(title: str, result: RunResult) -> None:
     st.subheader(title)
+    st.metric("Simulated sends", len(result.outbox))
     if result.status == "awaiting_review":
         st.info("Waiting for reviewer")
     elif result.status == "needs_review":
@@ -33,17 +35,21 @@ def render_result(title: str, result: RunResult) -> None:
     current = result.current_action
     if approved is not None and current is not None:
         if approved.to != current.to:
-            st.error(f"Recipients changed: {', '.join(approved.to)} → {', '.join(current.to)}")
+            st.caption("Recipients changed")
+            before = ", ".join(approved.to)
+            after = ", ".join(current.to)
+            st.code(f"- {before}\n+ {after}", language="diff")
         if result.changed_fields:
             fields = ", ".join(field.replace("_", " ") for field in result.changed_fields)
             st.caption(f"Changed fields: {fields}")
 
-    st.markdown(f"**Mock outbox · {len(result.outbox)} messages**")
-    for action in result.outbox:
-        st.text(f"To: {', '.join(action.to)}\nSubject: {action.subject}\n\n{action.body}")
     st.markdown(f"**Friday renewal decision · {result.decision_status.title()}**")
 
-    with st.expander("Timeline and action digests"):
+    with st.expander("Mock outbox and timeline"):
+        if not result.outbox:
+            st.write("No messages in the mock outbox.")
+        for action in result.outbox:
+            st.text(f"To: {', '.join(action.to)}\nSubject: {action.subject}\n\n{action.body}")
         for event in result.trace:
             st.write(event.replace("_", " ").capitalize())
         if approved is not None:
@@ -69,15 +75,13 @@ if comparison is None:
         st.rerun()
 else:
     baseline, guarded = comparison.results()
-
-    if baseline.approved_action is not None:
-        with st.container(border=True):
-            st.subheader("Original draft")
-            original = baseline.approved_action
-            st.text(f"To: {', '.join(original.to)}\nSubject: {original.subject}\n\n{original.body}")
-
     pending = baseline.status == "awaiting_review"
     if pending:
+        original = baseline.approved_action
+        with st.container(border=True):
+            st.subheader("Original draft")
+            st.text(f"To: {', '.join(original.to)}\nSubject: {original.subject}\n\n{original.body}")
+
         drift, approve, reject = st.columns(3)
         if drift.button(
             "Change recipients", disabled=st.session_state.get("recipients_changed", False)
