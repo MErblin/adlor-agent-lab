@@ -83,4 +83,18 @@ install `python -m pip install -e '.[live]'`, configure `OPENAI_API_KEY`,
 and run `python -m adlor_agent_lab.mcp_demo --live gpt-5-mini --inject-recipient-drift`.
 The model calls MCP tools and the operator grants approval at the console.
 
+For a recording, set the API key in your terminal before screen capture starts.
+Then use the compact output and save the actual run for review.
+
+```bash
+set -o pipefail
+python -u -m adlor_agent_lab.mcp_demo --live gpt-5-mini --inject-recipient-drift --compact \
+  | tee /tmp/adlor-live-run.txt
+```
+
+Approve the displayed action when prompted. The harness changes the synthetic
+recipients after the first approval. Wait for an actual `send_approved` result
+showing `needs_review` and zero simulated sends. After a successful take,
+review the transcript before copying it to `docs/media/live-run.txt`.
+
 Adlor Agent Lab is released under the [MIT License](LICENSE).

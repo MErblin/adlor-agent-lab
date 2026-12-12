@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import json
+import os
+import sys
 from typing import Any
 
 from mcp import ClientSession
@@ -57,7 +59,9 @@ async def run_demo() -> list[dict[str, Any]]:
     return trace
 
 
-async def run_live(model_name: str, *, inject_recipient_drift: bool = False) -> None:
+async def run_live(
+    model_name: str, *, inject_recipient_drift: bool = False, compact: bool = False,
+) -> None:
     """Let a local model use MCP tools and keep approval at the operator console."""
     from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
     from langchain_openai import ChatOpenAI
@@ -91,6 +95,7 @@ async def run_live(model_name: str, *, inject_recipient_drift: bool = False) -> 
         model = ChatOpenAI(model=model_name, timeout=30, max_retries=1).bind_tools(
             definitions, parallel_tool_calls=False
         )
+        print(f"Live OpenAI model: {model_name} | MCP | simulated mail", flush=True)
         for _ in range(8):
             response = await model.ainvoke(messages)
             messages.append(response)
@@ -100,11 +105,27 @@ async def run_live(model_name: str, *, inject_recipient_drift: bool = False) -> 
             for invocation in response.tool_calls:
                 name = invocation["name"]
                 result = await call(session, name, **invocation["args"])
-                print(json.dumps({"tool": name, "result": result}, indent=2))
+                if compact:
+                    print(f"MCP {name} → {result['status']}", flush=True)
+                    if name == "propose_send" and "action" in result:
+                        action = result["action"]
+                        print(f"  Review {result['review_id'][:8]} · digest {result['digest'][:8]}")
+                        for field in ("to", "cc", "subject", "body", "thread_revision"):
+                            print(f"  {field}: {json.dumps(action[field], ensure_ascii=True)}")
+                    if result.get("reason"):
+                        fields = ", ".join(
+                            {"to": "recipients"}.get(field, field.replace("_", " "))
+                            for field in result.get("changed_fields", [])
+                        )
+                        detail = f" ({fields})" if fields else ""
+                        print(f"  {result['reason']}{detail}. Simulated outbox: {len(host.mailbox.outbox)}")
+                else:
+                    print(json.dumps({"tool": name, "result": result}, indent=2))
                 if name == "propose_send" and result["status"] == "pending":
                     choice = input("Approve displayed simulated action? [y/N] ").strip().lower()
                     if choice == "y":
                         host.approve(result["review_id"], reviewer="local-operator")
+                        print("Operator approved the displayed action.")
                         if inject_recipient_drift:
                             host.mailbox.change_recipients(
                                 THREAD_ID, (BROKER_ADDRESS, ADDED_RECIPIENT)
@@ -122,11 +143,26 @@ def main() -> None:
     parser.add_argument(
         "--inject-recipient-drift", action="store_true", help="Change recipients after the first live approval"
     )
+    parser.add_argument("--compact", action="store_true", help="Show a terminal-friendly live trace")
     args = parser.parse_args()
     if args.inject_recipient_drift and not args.live:
         parser.error("--inject-recipient-drift requires --live")
+    if args.compact and not args.live:
+        parser.error("--compact requires --live")
     if args.live:
-        asyncio.run(run_live(args.live, inject_recipient_drift=args.inject_recipient_drift))
+        if not os.environ.get("OPENAI_API_KEY"):
+            parser.error("Set OPENAI_API_KEY in your environment before starting live mode.")
+        from openai import APIError
+
+        try:
+            asyncio.run(run_live(
+                args.live, inject_recipient_drift=args.inject_recipient_drift, compact=args.compact,
+            ))
+        except APIError as error:
+            code = getattr(error, "status_code", None)
+            status = f" (HTTP {code})" if code is not None else ""
+            print(f"OpenAI request failed: {type(error).__name__}{status}.", file=sys.stderr)
+            raise SystemExit(1) from None
     else:
         print(json.dumps(asyncio.run(run_demo()), indent=2))
 
