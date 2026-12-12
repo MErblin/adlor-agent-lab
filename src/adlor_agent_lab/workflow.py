@@ -67,6 +67,7 @@ def build_graph(
 ):
     """Compile the shared graph, configuring only the simulated send policy."""
     draft_reply = drafter or scripted_draft
+    send_email = mailbox.guarded_send if guarded else mailbox.approval_only_send
 
     def read_and_draft(state: WorkflowState) -> dict[str, Any]:
         thread = mailbox.read_thread(state["thread_id"])
@@ -147,12 +148,11 @@ def build_graph(
         assert record is not None
         approval = ApprovalRecord(**{**record, "action": SendAction(**record["action"])})
         try:
-            entry = mailbox.send(
+            entry = send_email(
                 state["thread_id"],
                 state["subject"],
                 state["body"],
                 approval,
-                guarded=guarded,
                 now=clock(),
             )
         except (StaleApproval, ExpiredApproval, ReplayedApproval) as error:
@@ -196,6 +196,12 @@ class PausedRun:
     review: Review
     events: list[str]
     finished: bool = False
+
+    def change_draft_body(self, body: str) -> None:
+        """Inject a draft edit while preserving the original review snapshot."""
+        if self.finished:
+            raise ValueError("This review has already finished.")
+        self.graph.update_state(self.config, {"body": body}, as_node="prepare_review")
 
     def finish(self, approve: bool) -> dict[str, Any]:
         if self.finished:

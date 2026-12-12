@@ -7,7 +7,7 @@ name = "adlor-agent-lab"
 version = "0.1.0"
 description = "Reproducible tests for stale human approvals in agent workflows"
 requires-python = ">=3.12"
-dependencies = ["langgraph>=1,<2", "streamlit>=1.45,<2"]
+dependencies = ["langgraph>=1,<2", "streamlit>=1.45,<2", "mcp>=1.20,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]

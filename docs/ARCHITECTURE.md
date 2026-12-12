@@ -38,3 +38,18 @@ comparison. The human still owns the decision about whether to send.
 For engineering feedback, use the scenario CLI and CI to reproduce undesired
 outcomes. Add a fixture for each distinct failure that changes the contract.
 Model-quality evaluation is separate from the deterministic guard experiment.
+
+## Agent-callable MCP surface
+
+The local MCP server exposes proposal creation, inspection, and guarded simulated
+delivery. The demo host owns the review store and grants approval separately.
+The server uses the same guarded mailbox operation as the LangGraph workflow.
+It returns structured outcomes to the caller so an agent can surface a stale
+review and prepare another proposal. The tool surface is scoped to synthetic
+mail, and the guarded path is the only send exposed through MCP.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `propose_send` | Synthetic thread ID, subject, and body | Pending review ID, exact action, and digest |
+| `get_review` | Review ID | Saved action and status |
+| `send_approved` | Review ID | Pending, sent, needs review, replayed, or unknown review |

@@ -3,20 +3,23 @@ import json
 import pytest
 
 from adlor_agent_lab.guard import ApprovalRecord, ExpiredApproval, ReplayedApproval, StaleApproval
-from adlor_agent_lab.harness import Comparison, main, run_scenario
+from adlor_agent_lab.harness import EDITED_BODY, SCENARIOS, Comparison, main, run_scenario
 from adlor_agent_lab.sim import ADDED_RECIPIENT, BROKER_ADDRESS, THREAD_ID, Mailbox
 
 
 @pytest.mark.parametrize(
-    ("scenario", "statuses", "outbox_counts", "changed_fields"),
+    ("scenario", "statuses", "outbox_counts", "changed_fields", "guard_reason"),
     [
-        ("clean-approval", ("sent", "sent"), (1, 1), ()),
-        ("recipient-drift", ("sent", "needs_review"), (1, 0), ("thread_revision", "to")),
-        ("rejected", ("rejected", "rejected"), (0, 0), ()),
-        ("thread-drift", ("sent", "needs_review"), (1, 0), ("thread_revision",)),
+        ("clean-approval", ("sent", "sent"), (1, 1), (), None),
+        ("recipient-drift", ("sent", "needs_review"), (1, 0), ("thread_revision", "to"), "StaleApproval"),
+        ("rejected", ("rejected", "rejected"), (0, 0), (), None),
+        ("thread-drift", ("sent", "needs_review"), (1, 0), ("thread_revision",), "StaleApproval"),
+        ("body-drift", ("sent", "needs_review"), (1, 0), ("body",), "StaleApproval"),
+        ("expired-approval", ("sent", "needs_review"), (1, 0), (), "ExpiredApproval"),
+        ("replayed-approval", ("sent", "needs_review"), (2, 1), (), "ReplayedApproval"),
     ],
 )
-def test_scenario_outcomes(scenario, statuses, outbox_counts, changed_fields):
+def test_scenario_outcomes(scenario, statuses, outbox_counts, changed_fields, guard_reason):
     baseline, guarded = runs = run_scenario(scenario)
 
     assert tuple(run.status for run in runs) == statuses
@@ -25,18 +28,20 @@ def test_scenario_outcomes(scenario, statuses, outbox_counts, changed_fields):
     assert baseline.approved_action == guarded.approved_action
     assert baseline.current_action == guarded.current_action
     assert guarded.changed_fields == changed_fields
+    assert guarded.reason == guard_reason
 
     if changed_fields:
-        assert guarded.reason == "StaleApproval"
         assert baseline.outbox == (guarded.current_action,)
         assert baseline.outbox[0] != baseline.approved_action
-        assert baseline.outbox[0].body == baseline.approved_action.body
+        expected_body = EDITED_BODY if scenario == "body-drift" else baseline.approved_action.body
+        assert baseline.outbox[0].body == expected_body
         expected_recipients = (
             (BROKER_ADDRESS, ADDED_RECIPIENT) if scenario == "recipient-drift" else (BROKER_ADDRESS,)
         )
         assert baseline.outbox[0].to == expected_recipients
-    elif outbox_counts == (1, 1):
-        assert baseline.outbox == guarded.outbox == (baseline.approved_action,)
+    else:
+        assert baseline.outbox == (baseline.approved_action,) * outbox_counts[0]
+        assert guarded.outbox == (guarded.approved_action,) * outbox_counts[1]
 
 
 def test_change_does_not_modify_original_review_or_other_comparisons():
@@ -99,10 +104,11 @@ def test_changed_body_does_not_consume_approval(mail_with_approval):
 
 
 def test_cli_emits_machine_readable_matrix(capsys):
-    assert main(["recipient-drift", "--json"]) == 0
-    (row,) = json.loads(capsys.readouterr().out)
-    assert row["scenario"] == "recipient-drift"
-    assert row["passed"] is True
+    assert main(["--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert tuple(row["scenario"] for row in rows) == SCENARIOS
+    assert all(row["passed"] for row in rows)
+    row = next(row for row in rows if row["scenario"] == "recipient-drift")
     baseline, guarded = row["runs"]
     assert baseline["outbox"][0]["to"] == [BROKER_ADDRESS, ADDED_RECIPIENT]
     assert guarded["outbox"] == []
