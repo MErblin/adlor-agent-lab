@@ -9,7 +9,7 @@ from typing import Literal
 
 from .guard import DEFAULT_APPROVAL_TTL_SECONDS, ApprovalRecord, ReplayedApproval, SendAction
 from .sim import ADDED_RECIPIENT, BROKER_ADDRESS, BROKER_REQUEST, THREAD_ID, Mailbox
-from .workflow import PausedRun, start
+from .workflow import Draft, PausedRun, start
 
 
 THREAD_MESSAGE = BROKER_REQUEST
@@ -77,20 +77,21 @@ SCENARIOS = tuple(scenario.name for scenario in _SCENARIO_LIST)
 class Comparison:
     """Keep two independent mailboxes in lockstep until the send decision."""
 
-    def __init__(self, runs: tuple[_Run, _Run]):
+    def __init__(self, runs: tuple[_Run, _Run], *, draft: Draft | None = None):
         self._runs = runs
+        self._draft = draft
         self._injected: list[str] = []
         self._submitted = False
         self._recovery: _Run | None = None
         self._initial_results: tuple[RunResult, RunResult] | None = None
 
     @classmethod
-    def start(cls, *, send_delay: float = 0) -> Comparison:
-        baseline = _new_run("approval_only", send_delay=send_delay)
-        guarded = _new_run("guarded", send_delay=send_delay)
+    def start(cls, *, send_delay: float = 0, draft: Draft | None = None) -> Comparison:
+        baseline = _new_run("approval_only", send_delay=send_delay, draft=draft)
+        guarded = _new_run("guarded", send_delay=send_delay, draft=draft)
         if baseline.paused.review["digest"] != guarded.paused.review["digest"]:
             raise ValueError("Comparison workflows must start with identical review actions")
-        return cls((baseline, guarded))
+        return cls((baseline, guarded), draft=draft)
 
     def change_recipients(self) -> tuple[RunResult, RunResult]:
         self._ensure_pending()
@@ -130,7 +131,7 @@ class Comparison:
             if (guarded.outcome or {}).get("reason") != "StaleApproval":
                 raise ValueError("Fresh review requires a stale guarded send")
             self._initial_results = self.results()
-            self._recovery = _new_run("guarded", mailbox=guarded.mailbox)
+            self._recovery = _new_run("guarded", mailbox=guarded.mailbox, draft=self._draft)
         return self._result(self._recovery, injected=())
 
     def submit_recovery(self, approve: bool) -> RunResult:
@@ -179,7 +180,7 @@ class Comparison:
 
 
 def _new_run(
-    mode: Mode, *, mailbox: Mailbox | None = None, send_delay: float = 0,
+    mode: Mode, *, mailbox: Mailbox | None = None, send_delay: float = 0, draft: Draft | None = None,
 ) -> _Run:
     mailbox = mailbox if mailbox is not None else Mailbox()
     now = 0.0
@@ -191,7 +192,14 @@ def _new_run(
         now = send_delay
         return checked_at
 
-    paused = start(mailbox, guarded=mode == "guarded", clock=clock)
+    def prepared_draft(_thread):
+        assert draft is not None
+        return draft
+
+    paused = start(
+        mailbox, guarded=mode == "guarded", clock=clock,
+        drafter=prepared_draft if draft is not None else None,
+    )
     return _Run(mode, mailbox, paused)
 
 

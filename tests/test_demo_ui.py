@@ -38,6 +38,7 @@ def test_drift_demo_uses_the_guard_and_keeps_the_decision_open():
     second_visitor = AppTest.from_file(str(APP)).run()
     assert [button.label for button in second_visitor.button] == [
         "Run to approval",
+        "Run live to approval",
         "Run scenario matrix",
     ]
 
@@ -53,3 +54,47 @@ def test_fresh_review_sends_only_after_new_approval():
     click(app, "Approve updated draft")
     assert "Sent the approved reply" in [item.value for item in app.success]
     assert "Send blocked · Fresh review required" in [item.value for item in app.warning]
+
+
+
+def test_live_draft_reuses_one_proposal_without_retaining_the_key(monkeypatch):
+    from adlor_agent_lab import live_model
+    from adlor_agent_lab.workflow import Draft
+
+    calls = []
+
+    def draft(api_key, model):
+        calls.append((api_key, model))
+        return Draft("Live proposal", "Received, thank you.", "Friday renewal decision")
+
+    monkeypatch.setattr(live_model, "draft_with_openai", draft)
+    app = AppTest.from_file(str(APP)).run()
+    app.text_input[0].set_value("test-only-key")
+    click(app, "Run live to approval")
+    assert calls == [("test-only-key", "gpt-5-mini")]
+    assert "Live OpenAI draft" in " ".join(item.value for item in app.caption)
+    comparison = app.session_state["comparison"]
+    assert "test-only-key" not in repr(comparison.__dict__)
+    assert all(run.approved_action.subject == "Live proposal" for run in comparison.results())
+
+    for button in ("Change recipients", "Approve original draft", "Prepare fresh review", "Approve updated draft"):
+        click(app, button)
+    assert calls == [("test-only-key", "gpt-5-mini")]
+    assert app.session_state["recovery"].outbox[0].subject == "Live proposal"
+    assert [item.value for item in app.metric] == ["1", "0", "1"]
+
+
+def test_live_provider_failure_does_not_expose_key(monkeypatch):
+    from adlor_agent_lab import live_model
+
+    def fail(api_key, _model):
+        raise ValueError(f"An upstream exception contains {api_key}")
+
+    monkeypatch.setattr(live_model, "draft_with_openai", fail)
+    app = AppTest.from_file(str(APP)).run()
+    app.text_input[0].set_value("sensitive-test-key")
+    click(app, "Run live to approval")
+    assert len(app.error) == 1
+    assert "Live drafting failed" in app.error[0].value
+    assert "sensitive-test-key" not in app.error[0].value
+    assert "comparison" not in app.session_state

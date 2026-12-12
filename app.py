@@ -5,6 +5,7 @@ from html import escape
 import streamlit as st
 
 from adlor_agent_lab.harness import Comparison, RunResult, SCENARIOS, THREAD_MESSAGE, run_scenario
+from adlor_agent_lab.live_model import draft_with_openai
 
 st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide")
 st.html("""
@@ -59,6 +60,7 @@ def reset() -> None:
     st.session_state.pop("recipients_changed", None)
     st.session_state.pop("matrix", None)
     st.session_state.pop("recovery", None)
+    st.session_state.pop("live_model", None)
 
 
 def render_steps(current: int) -> None:
@@ -189,7 +191,11 @@ st.html("""
   <div class="lab-emblem" aria-hidden="true"><div class="lab-shield"><span>✓</span></div></div>
 </header>
 """)
-st.caption("Simulated mail · Scripted drafting · No credentials required")
+live_model = st.session_state.get("live_model")
+if live_model:
+    st.caption(f"Simulated mail · Live OpenAI draft · {live_model}")
+else:
+    st.caption("Simulated mail · Scripted drafting · No credentials required")
 
 with st.container(border=True):
     st.subheader("Broker request")
@@ -201,6 +207,30 @@ if comparison is None:
     if st.button("Run to approval", type="primary"):
         st.session_state.comparison = Comparison.start()
         st.rerun()
+
+    with st.expander("Advanced · Live provider"):
+        st.caption("Send the synthetic broker email to OpenAI for one live draft. Both workflows use that draft. Mail delivery is simulated.")
+        with st.form("live_draft", clear_on_submit=True):
+            st.selectbox("Provider", ("OpenAI",))
+            model = st.selectbox("Model", ("gpt-5-mini", "gpt-4.1-mini"))
+            api_key = st.text_input("OpenAI API key", type="password")
+            submitted = st.form_submit_button("Run live to approval")
+        if submitted:
+            key = api_key.strip()
+            if not key:
+                st.warning("Enter an OpenAI API key or run the scripted scenario above.")
+            else:
+                try:
+                    with st.spinner("Drafting with OpenAI…"):
+                        draft = draft_with_openai(key, model)
+                        st.session_state.comparison = Comparison.start(draft=draft)
+                except ValueError:
+                    st.error("Live drafting failed. Check your OpenAI key, model access, and quota, or use the scripted scenario.")
+                except Exception:
+                    st.error("Live drafting is unavailable. Try again or use the scripted scenario.")
+                else:
+                    st.session_state.live_model = model
+                    st.rerun()
 else:
     baseline, guarded = comparison.results()
     pending = baseline.status == "awaiting_review"
