@@ -25,7 +25,7 @@ streamlit run app.py
    to produce one guarded send, or reject it to keep the guarded outbox empty.
 
 For a live draft on the [public Streamlit demo](https://adlor-agent-lab-hackathon.streamlit.app/),
-open **Advanced · Live provider**, choose Gemini, OpenAI, or Anthropic, enter
+open **Advanced · Live provider**, choose Gemini, OpenAI, Anthropic, Groq, OpenRouter, or Cloudflare Workers AI, enter
 your provider key, and select **Run live to approval**. Only the synthetic broker
 case goes to the chosen provider. Both sides and the fresh review share the
 generated draft. The separate terminal command below runs live MCP tool calls.
@@ -35,7 +35,11 @@ Its API still requires a [Google AI Studio key](https://aistudio.google.com/apik
 An app owner can set `ADLOR_GEMINI_API_KEY` in the Streamlit deployment’s
 Secrets to allow visitors to leave the key field blank. Use a restricted,
 quota-limited key for a public deployment. Anthropic requires a Claude API
-key with available credits. The scripted scenario is always key-free.
+key with available credits. Groq offers a [Free Plan](https://console.groq.com/docs/rate-limits),
+OpenRouter lists [free models](https://openrouter.ai/collections/free-models), and
+Cloudflare Workers AI has a [daily free allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+Cloudflare needs an account ID and Workers AI API token. The scripted scenario
+is always key-free.
 
 The Friday renewal decision stays open. Sending an acknowledgment leaves the
 business decision with the reviewer. All mail is simulated.
