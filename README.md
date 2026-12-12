@@ -6,6 +6,8 @@ send boundary catches the change.
 
 [![CI](https://github.com/MErblin/adlor-agent-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/MErblin/adlor-agent-lab/actions/workflows/ci.yml)
 
+![Streamlit demo showing a stale block and successful fresh review](docs/media/stale-approval-demo.gif)
+
 ## Try the experiment
 
 Requires Python 3.12 or later. The demo uses a scripted draft and a synthetic inbox.
@@ -39,9 +41,13 @@ python -m pytest -q
 | Recipients change | 1 to changed recipients | 0 |
 | New reply changes the thread revision | 1 | 0 |
 | Reviewer rejects | 0 | 0 |
+| Draft body edited | 1 with changed text | 0 |
+| Approval expires | 1 | 0 |
+| Same approval used twice | 2 | 1; second attempt blocked |
 
-The CLI matrix captures the first decision. The interactive recovery and automated
-tests cover what happens after a stale send is blocked.
+The matrix also exercises expiry with a controlled clock and replay by submitting
+the same approval to the send boundary twice. The interactive recovery covers
+what happens after the first stale send is blocked.
 
 ## How it works
 
@@ -60,11 +66,21 @@ and can approve or reject it. Every fresh approval has its own review ID.
 - [Interface contracts](WORKFLOW/CONTRACTS.md)
 - [Test matrix and acceptance criteria](WORKFLOW/ACCEPTANCE.md)
 
-### Optional live draft
+## Call the guard through MCP
 
-Install `python -m pip install -e '.[live]'`, set `OPENAI_API_KEY` locally, then
-run `python -m adlor_agent_lab.live_model`. The model can read the synthetic
-thread and propose a draft. The command stops at review. Run the scripted
-comparison when evaluating the guard, so both workflows receive the same draft.
+```bash
+python -m adlor_agent_lab.mcp_demo
+```
+
+This key-free client discovers and calls `propose_send`, `get_review`, and
+`send_approved` through the MCP protocol. A trusted fixture grants approval
+outside the tool surface. The trace shows a pending review, a stale action
+blocked with zero sends, one send after fresh approval, and a blocked replay.
+
+To run the local stdio server, use `python -m adlor_agent_lab.mcp_server`.
+An embedding host must grant approval. For an interactive local agent,
+install `python -m pip install -e '.[live]'`, configure `OPENAI_API_KEY`,
+and run `python -m adlor_agent_lab.mcp_demo --live gpt-5-mini --inject-recipient-drift`.
+The model calls MCP tools and the operator grants approval at the console.
 
 Adlor Agent Lab is released under the [MIT License](LICENSE).

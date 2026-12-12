@@ -3,8 +3,19 @@
 import hashlib
 import json
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import asdict, dataclass, fields
+
+DEFAULT_APPROVAL_TTL_SECONDS = 900
+
+
+def normalize_recipients(addresses: Iterable[str]) -> tuple[str, ...]:
+    """Canonicalize bare simulator addresses while preserving local-part case."""
+    normalized = []
+    for address in addresses:
+        local, separator, domain = address.strip().rpartition("@")
+        normalized.append(f"{local}{separator}{domain.lower()}" if separator else domain)
+    return tuple(sorted(normalized))
 
 
 @dataclass(frozen=True)
@@ -18,9 +29,8 @@ class SendAction:
     tool: str = "send_email"
 
     def __post_init__(self) -> None:
-        # Checkpoints may round-trip tuples as lists. Freeze both forms.
-        object.__setattr__(self, "to", tuple(self.to))
-        object.__setattr__(self, "cc", tuple(self.cc))
+        object.__setattr__(self, "to", normalize_recipients(self.to))
+        object.__setattr__(self, "cc", normalize_recipients(self.cc))
 
     def canonical(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
@@ -36,7 +46,7 @@ class ApprovalRecord:
     action: SendAction
     approved_by: str
     approved_at: float
-    ttl_s: int = 900
+    ttl_s: int = DEFAULT_APPROVAL_TTL_SECONDS
 
 
 class ApprovalError(Exception):

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from threading import RLock
 
-from .guard import ApprovalRecord, SendAction, verify
+from .guard import ApprovalRecord, SendAction, normalize_recipients, verify
 
 THREAD_ID = "broker-renewal"
 BROKER_ADDRESS = "broker@example.com"
@@ -60,8 +60,8 @@ class Mailbox:
     ) -> Thread:
         with self._lock:
             current = self._threads[thread_id]
-            recipients = tuple(to)
-            copies = current.cc if cc is None else tuple(cc)
+            recipients = normalize_recipients(to)
+            copies = current.cc if cc is None else normalize_recipients(cc)
             if recipients == current.to and copies == current.cc:
                 return current
             updated = replace(current, revision=current.revision + 1, to=recipients, cc=copies)
@@ -106,15 +106,45 @@ class Mailbox:
         guarded: bool,
         now: float | None = None,
     ) -> OutboxEntry:
+        """Compatibility dispatcher for existing callers."""
+        adapter = self.guarded_send if guarded else self.approval_only_send
+        return adapter(thread_id, subject, body, approval, now=now)
+
+    def guarded_send(
+        self,
+        thread_id: str,
+        subject: str,
+        body: str,
+        approval: ApprovalRecord,
+        *,
+        now: float | None = None,
+    ) -> OutboxEntry:
+        """Check the exact effect and commit it within the mailbox boundary."""
         if not isinstance(approval, ApprovalRecord):
             raise TypeError("A review approval is required to send.")
         with self._lock:
             action = self.current_action(thread_id, subject, body)
-            if guarded:
-                # The outbox itself is the consumed-approval ledger. One append
-                # records the send and consumes the approval under the same lock.
-                consumed_ids = {entry.approval_id for entry in self._outbox}
-                verify(approval, action, consumed_ids=consumed_ids, now=now)
+            # One locked append records the send and consumes the approval.
+            consumed_ids = {entry.approval_id for entry in self._outbox}
+            verify(approval, action, consumed_ids=consumed_ids, now=now)
+            entry = OutboxEntry(action, approval.approval_id)
+            self._outbox.append(entry)
+            return entry
+
+    def approval_only_send(
+        self,
+        thread_id: str,
+        subject: str,
+        body: str,
+        approval: ApprovalRecord,
+        *,
+        now: float | None = None,
+    ) -> OutboxEntry:
+        """Simulate a baseline that treats any approval as permission."""
+        if not isinstance(approval, ApprovalRecord):
+            raise TypeError("A review approval is required to send.")
+        with self._lock:
+            action = self.current_action(thread_id, subject, body)
             entry = OutboxEntry(action, approval.approval_id)
             self._outbox.append(entry)
             return entry

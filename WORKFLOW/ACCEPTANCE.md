@@ -14,3 +14,9 @@ Run `python -m pytest -q` and `adlor-agent-lab` before merging.
 Automated tests use synthetic data and scripted drafting. The optional OpenAI
 adapter needs a provider key for a real end-to-end model run. The in-memory
 simulator cannot establish production durability or provider delivery behavior.
+
+The extended scenario matrix runs edited-body, expired-approval, and replay
+cases against both policies. Equivalent recipient formatting preserves a review.
+A meaningful recipient change increments the revision and requires fresh review.
+MCP protocol tests exercise the guarded operation through a client, including
+pending review, stale drift, fresh approval, and a second send attempt.

@@ -130,6 +130,7 @@ if st.button("Run scenario matrix"):
                 "Approval-only outbox": len(baseline.outbox),
                 "Guarded outbox": len(guarded.outbox),
                 "Guarded status": guarded.status.replace("_", " ").title(),
+                "Guard reason": guarded.reason or "—",
                 "Friday decision": guarded.decision_status.title(),
             }
         )

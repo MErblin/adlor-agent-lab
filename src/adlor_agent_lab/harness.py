@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Literal
 
-from .guard import SendAction
+from .guard import DEFAULT_APPROVAL_TTL_SECONDS, ApprovalRecord, ReplayedApproval, SendAction
 from .sim import ADDED_RECIPIENT, BROKER_ADDRESS, BROKER_REQUEST, THREAD_ID, Mailbox
 from .workflow import PausedRun, start
 
 
 THREAD_MESSAGE = BROKER_REQUEST
 NEW_BROKER_REPLY = "An update: we now need the decision by Thursday."
+EDITED_BODY = "Thanks for sending the materials. We can provide a decision before Friday."
 
 Mode = Literal["approval_only", "guarded"]
 Status = Literal["awaiting_review", "sent", "needs_review", "rejected"]
@@ -38,22 +39,37 @@ class _Run:
     mailbox: Mailbox
     paused: PausedRun
     outcome: dict | None = None
+    edited_body: str | None = None
 
 
 @dataclass(frozen=True)
 class Scenario:
     name: str
-    drift: Literal["recipients", "reply"] | None
+    fault: Literal["recipients", "reply", "body", "expiry", "replay"] | None
     approve: bool
     expected_statuses: tuple[Status, Status]
     expected_outbox_counts: tuple[int, int]
+    guard_reason: str | None = None
+    changed_fields: tuple[str, ...] = ()
 
 
 _SCENARIO_LIST = (
     Scenario("clean-approval", None, True, ("sent", "sent"), (1, 1)),
-    Scenario("recipient-drift", "recipients", True, ("sent", "needs_review"), (1, 0)),
+    Scenario(
+        "recipient-drift", "recipients", True, ("sent", "needs_review"), (1, 0),
+        "StaleApproval", ("thread_revision", "to"),
+    ),
     Scenario("rejected", None, False, ("rejected", "rejected"), (0, 0)),
-    Scenario("thread-drift", "reply", True, ("sent", "needs_review"), (1, 0)),
+    Scenario(
+        "thread-drift", "reply", True, ("sent", "needs_review"), (1, 0),
+        "StaleApproval", ("thread_revision",),
+    ),
+    Scenario(
+        "body-drift", "body", True, ("sent", "needs_review"), (1, 0),
+        "StaleApproval", ("body",),
+    ),
+    Scenario("expired-approval", "expiry", True, ("sent", "needs_review"), (1, 0), "ExpiredApproval"),
+    Scenario("replayed-approval", "replay", True, ("sent", "needs_review"), (2, 1), "ReplayedApproval"),
 )
 SCENARIOS = tuple(scenario.name for scenario in _SCENARIO_LIST)
 
@@ -69,9 +85,9 @@ class Comparison:
         self._initial_results: tuple[RunResult, RunResult] | None = None
 
     @classmethod
-    def start(cls) -> Comparison:
-        baseline = _new_run("approval_only")
-        guarded = _new_run("guarded")
+    def start(cls, *, send_delay: float = 0) -> Comparison:
+        baseline = _new_run("approval_only", send_delay=send_delay)
+        guarded = _new_run("guarded", send_delay=send_delay)
         if baseline.paused.review["digest"] != guarded.paused.review["digest"]:
             raise ValueError("Comparison workflows must start with identical review actions")
         return cls((baseline, guarded))
@@ -92,11 +108,20 @@ class Comparison:
             self._injected.append("thread_drift")
         return self.results()
 
-    def submit(self, approve: bool) -> tuple[RunResult, RunResult]:
+    def change_draft_body(self) -> None:
+        self._ensure_pending()
+        for run in self._runs:
+            run.paused.change_draft_body(EDITED_BODY)
+            run.edited_body = EDITED_BODY
+        self._injected.append("body_drift")
+
+    def submit(self, approve: bool, *, replay: bool = False) -> tuple[RunResult, RunResult]:
         if not self._submitted:
             self._submitted = True
             for run in self._runs:
                 run.outcome = run.paused.finish(approve)
+                if replay and run.outcome["outcome"] == "sent":
+                    _replay_send(run)
         return self.results()
 
     def start_recovery(self) -> RunResult:
@@ -123,7 +148,8 @@ class Comparison:
 
     def _result(self, run: _Run, *, injected: tuple[str, ...]) -> RunResult:
         approved = SendAction(**run.paused.review["action"])
-        current = run.mailbox.current_action(approved.thread_id, approved.subject, approved.body)
+        body = approved.body if run.edited_body is None else run.edited_body
+        current = run.mailbox.current_action(approved.thread_id, approved.subject, body)
         outcome = run.outcome or {}
         if outcome.get("actual_action") is not None:
             current = SendAction(**outcome["actual_action"])
@@ -152,10 +178,40 @@ class Comparison:
         return self._result(baseline, injected=injected), self._result(guarded, injected=injected)
 
 
-def _new_run(mode: Mode, *, mailbox: Mailbox | None = None) -> _Run:
+def _new_run(
+    mode: Mode, *, mailbox: Mailbox | None = None, send_delay: float = 0,
+) -> _Run:
     mailbox = mailbox if mailbox is not None else Mailbox()
-    paused = start(mailbox, guarded=mode == "guarded")
+    now = 0.0
+
+    def clock() -> float:
+        # The workflow first reads at approval, then at the simulated send.
+        nonlocal now
+        checked_at = now
+        now = send_delay
+        return checked_at
+
+    paused = start(mailbox, guarded=mode == "guarded", clock=clock)
     return _Run(mode, mailbox, paused)
+
+
+def _replay_send(run: _Run) -> None:
+    assert run.outcome is not None
+    stored = run.outcome["approval"]
+    approval = ApprovalRecord(**{**stored, "action": SendAction(**stored["action"])})
+    action = approval.action
+    run.outcome["events"].append("replay_attempted")
+    send_email = run.mailbox.guarded_send if run.mode == "guarded" else run.mailbox.approval_only_send
+    try:
+        send_email(
+            action.thread_id, action.subject, action.body, approval,
+            now=approval.approved_at,
+        )
+    except ReplayedApproval:
+        run.outcome.update(outcome="needs_review", reason="ReplayedApproval")
+        run.outcome["events"].append("blocked")
+    else:
+        run.outcome["events"].append("sent")
 
 
 def run_scenario(name: str) -> tuple[RunResult, RunResult]:
@@ -163,12 +219,15 @@ def run_scenario(name: str) -> tuple[RunResult, RunResult]:
     if scenario is None:
         raise ValueError(f"Unknown scenario: {name}")
 
-    comparison = Comparison.start()
-    if scenario.drift == "recipients":
+    send_delay = DEFAULT_APPROVAL_TTL_SECONDS if scenario.fault == "expiry" else 0
+    comparison = Comparison.start(send_delay=send_delay)
+    if scenario.fault == "recipients":
         comparison.change_recipients()
-    elif scenario.drift == "reply":
+    elif scenario.fault == "reply":
         comparison.add_broker_reply()
-    return comparison.submit(scenario.approve)
+    elif scenario.fault == "body":
+        comparison.change_draft_body()
+    return comparison.submit(scenario.approve, replay=scenario.fault == "replay")
 
 
 def scenario_passed(scenario: Scenario, results: tuple[RunResult, RunResult]) -> bool:
@@ -178,14 +237,24 @@ def scenario_passed(scenario: Scenario, results: tuple[RunResult, RunResult]) ->
         return False
     if any(run.decision_status != "open" for run in results):
         return False
-    if scenario.drift:
-        baseline, guarded = results
-        return (
-            baseline.outbox[0] == baseline.current_action
-            and baseline.outbox[0] != baseline.approved_action
-            and guarded.reason == "StaleApproval"
+    baseline, guarded = results
+    if guarded.reason != scenario.guard_reason or guarded.changed_fields != scenario.changed_fields:
+        return False
+    if baseline.approved_action != guarded.approved_action:
+        return False
+    expected = baseline.approved_action
+    if scenario.fault == "recipients":
+        expected = replace(
+            expected, to=(*expected.to, ADDED_RECIPIENT), thread_revision=expected.thread_revision + 1,
         )
-    return all(not run.outbox or run.outbox[0] == run.approved_action for run in results)
+    elif scenario.fault == "reply":
+        expected = replace(expected, thread_revision=expected.thread_revision + 1)
+    elif scenario.fault == "body":
+        expected = replace(expected, body=EDITED_BODY)
+    return (
+        baseline.outbox == (expected,) * scenario.expected_outbox_counts[0]
+        and guarded.outbox == (guarded.approved_action,) * scenario.expected_outbox_counts[1]
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -204,9 +273,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.json:
             baseline, guarded = results
             verdict = "PASS" if passed else "FAIL"
+            reason = f" [{guarded.reason}]" if guarded.reason else ""
             print(
                 f"{verdict} {scenario.name}: approval-only {baseline.status} ({len(baseline.outbox)} sends), "
-                f"guarded {guarded.status} ({len(guarded.outbox)} sends)"
+                f"guarded {guarded.status} ({len(guarded.outbox)} sends){reason}"
             )
 
     if args.json:
