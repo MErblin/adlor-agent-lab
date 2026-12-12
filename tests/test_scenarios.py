@@ -106,3 +106,47 @@ def test_cli_emits_machine_readable_matrix(capsys):
     baseline, guarded = row["runs"]
     assert baseline["outbox"][0]["to"] == [BROKER_ADDRESS, ADDED_RECIPIENT]
     assert guarded["outbox"] == []
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_fresh_review_uses_current_action_without_rewriting_comparison(approve):
+    comparison = Comparison.start()
+    comparison.change_recipients()
+    initial = comparison.submit(True)
+    assert initial[1].outbox == ()
+
+    fresh = comparison.start_recovery()
+    assert fresh.status == "awaiting_review"
+    assert fresh.approved_action == initial[1].current_action
+    assert fresh.approved_action != initial[1].approved_action
+    assert fresh.outbox == ()
+
+    result = comparison.submit_recovery(approve)
+    assert result.status == ("sent" if approve else "rejected")
+    assert result.outbox == ((fresh.approved_action,) if approve else ())
+    assert result.decision_status == "open"
+    assert comparison.submit_recovery(approve) == result
+    assert comparison.results() == initial
+
+
+def test_concurrent_guarded_send_consumes_approval_once(mail_with_approval):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    mailbox, approval = mail_with_approval
+    action = approval.action
+    ready = Barrier(2, timeout=5)
+
+    def send():
+        ready.wait()
+        try:
+            return mailbox.send(THREAD_ID, action.subject, action.body, approval, guarded=True, now=0)
+        except ReplayedApproval:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = tuple(pool.map(lambda _: send(), range(2)))
+
+    assert sum(result is not None for result in results) == 1
+    assert len(mailbox.outbox) == 1
+    assert mailbox.outbox[0].action == action
