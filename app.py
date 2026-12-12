@@ -5,7 +5,7 @@ import streamlit as st
 from adlor_agent_lab.harness import Comparison, RunResult, SCENARIOS, THREAD_MESSAGE, run_scenario
 
 st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide")
-st.html("<style>.block-container { max-width: 75rem; padding-top: 2.5rem; }</style>")
+st.html("<style>.block-container { max-width: 96rem; padding-top: 2.5rem; }</style>")
 
 
 def reset() -> None:
@@ -40,8 +40,9 @@ def render_result(title: str, result: RunResult) -> None:
             after = ", ".join(current.to)
             st.code(f"- {before}\n+ {after}", language="diff")
         if result.changed_fields:
-            fields = ", ".join(field.replace("_", " ") for field in result.changed_fields)
-            st.caption(f"Changed fields: {fields}")
+            labels = {"to": "recipients", "cc": "copied recipients"}
+            fields = ", ".join(labels.get(field, field.replace("_", " ")) for field in result.changed_fields)
+            st.caption(fields.capitalize())
 
     st.markdown(f"**Friday renewal decision · {result.decision_status.title()}**")
 
@@ -96,10 +97,10 @@ else:
             comparison.submit(False)
             st.rerun()
 
-    left, right = st.columns(2)
-    with left.container(border=True):
+    left, right = st.columns(2, border=True)
+    with left:
         render_result("Approval only", baseline)
-    with right.container(border=True):
+    with right:
         render_result("Send-time guard", guarded)
 
     if guarded.reason == "StaleApproval":
