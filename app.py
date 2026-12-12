@@ -10,6 +10,28 @@ st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide"
 st.html("""
 <style>
 .block-container { max-width: 96rem; padding-top: 2.5rem; }
+.lab-header { position:relative; isolation:isolate; display:flex; align-items:center;
+  justify-content:space-between; gap:1.4rem; padding:clamp(1rem, 2.8vw, 1.8rem);
+  margin-bottom:.45rem; overflow:hidden; border:1px solid #30445a; border-radius:.8rem;
+  background:radial-gradient(ellipse at 92% 45%, #173244, transparent 48%), #101a29; color:#f3f7fc; }
+.lab-header h1 { margin:.14rem 0 .26rem; padding:0; font-size:clamp(1.9rem, 4vw, 3.1rem);
+  line-height:1.04; letter-spacing:-.035em; color:inherit; }
+.lab-header p { margin:0; color:#c1cfdf; }
+.lab-kicker { color:#7debd4; font-size:.82rem; font-weight:700; letter-spacing:.07em; }
+.lab-emblem { flex:0 0 7rem; aspect-ratio:1; display:grid; place-items:center;
+  background-image:linear-gradient(#2c465b 1px,transparent 1px),
+  linear-gradient(90deg,#2c465b 1px,transparent 1px); background-size:1rem 1rem; }
+.lab-shield { width:3.85rem; height:4.15rem; display:grid; place-items:center; background:#67e9e0;
+  clip-path:polygon(50% 0, 95% 17%, 92% 62%, 76% 83%, 50% 100%, 24% 83%, 8% 62%, 5% 17%); }
+.lab-shield span { width:calc(100% - 5px); height:calc(100% - 5px); display:grid;
+  place-items:center; clip-path:inherit; background:#112638; color:#67e9e0;
+  font-size:2rem; line-height:1; }
+@media (max-width: 500px) {
+  .lab-emblem { flex-basis:3.5rem; }
+  .lab-shield { width:2.65rem; height:2.9rem; }
+  .lab-shield span { font-size:1.4rem; }
+}
+
 .demo-steps, .route { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
 .demo-steps { list-style:none; padding:0; margin:0; }
 .demo-steps li, .route-node { border:1px solid #43586c; border-radius:.4rem; padding:.28rem .55rem; font-size:.92rem; }
@@ -157,8 +179,16 @@ def render_result(title: str, result: RunResult) -> None:
             st.code(current.digest(), language=None)
 
 
-st.title("Adlor Agent Lab")
-st.write("Test whether an AI workflow still has approval after its email thread changes.")
+st.html("""
+<header class="lab-header">
+  <div>
+    <div class="lab-kicker">LABLAB AGENT HACKATHON</div>
+    <h1>Adlor Agent Lab</h1>
+    <p>Reliability test kit for human-approved agent actions</p>
+  </div>
+  <div class="lab-emblem" aria-hidden="true"><div class="lab-shield"><span>✓</span></div></div>
+</header>
+""")
 st.caption("Simulated mail · Scripted drafting · No credentials required")
 
 with st.container(border=True):
