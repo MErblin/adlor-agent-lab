@@ -1,11 +1,35 @@
 """Interactive demonstration of approval drift using synthetic email."""
 
+from html import escape
+
 import streamlit as st
 
 from adlor_agent_lab.harness import Comparison, RunResult, SCENARIOS, THREAD_MESSAGE, run_scenario
 
 st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide")
-st.html("<style>.block-container { max-width: 96rem; padding-top: 2.5rem; }</style>")
+st.html("""
+<style>
+.block-container { max-width: 96rem; padding-top: 2.5rem; }
+.demo-steps, .route { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; }
+.demo-steps { list-style:none; padding:0; margin:0; }
+.demo-steps li, .route-node { border:1px solid #43586c; border-radius:.4rem; padding:.28rem .55rem; font-size:.92rem; }
+.demo-steps li[aria-current] { border-color:#66e5ba; background:#163a36; color:#a4ffe3; font-weight:700; }
+.route-node.done { border-color:#428e7a; color:#a4ffe3; }
+.route-node.stop { border-color:#ff9e9e; background:#4b262d; color:#ffd0d0; font-weight:700; }
+.route-node.empty, .route-return { color:#f4cd7b; }
+.route-return { margin-top:.4rem; font-size:.95rem; }
+.route-edge { opacity:.5; }
+.route-edge.reached { color:#66e5ba; opacity:1; animation:route-draw .35s ease-out both; }
+@keyframes route-draw { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0) } }
+@media (prefers-reduced-motion:reduce) { .route-edge.reached { animation:none; } }
+[data-testid="stMetricValue"] { font-size:clamp(3.2rem, 5vw, 4.5rem); line-height:1; }
+.outbox-message, .outbox-empty { border:1px solid #43586c; border-radius:.5rem; min-height:4.3rem; padding:.65rem .8rem; overflow-wrap:anywhere; }
+.outbox-empty { border-style:dashed; display:flex; align-items:center; color:#f4cd7b; }
+.added-recipient, .field-chip { background:#4b262d; color:#ffd0d0; border-radius:.25rem; padding:.1rem .3rem; }
+.digest-comparison { font-size:.93rem; }
+.field-chips { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.4rem; }
+</style>
+""")
 
 
 def reset() -> None:
@@ -15,9 +39,85 @@ def reset() -> None:
     st.session_state.pop("recovery", None)
 
 
+def render_steps(current: int) -> None:
+    steps = "".join(
+        f'<li{" aria-current=step" if index == current else ""}>{index + 1} {label}</li>'
+        for index, label in enumerate(("Run", "Change", "Approve", "Compare"))
+    )
+    st.html(f'<ol class="demo-steps" aria-label="Demo progress">{steps}</ol>')
+
+
+def render_route(result: RunResult) -> None:
+    sent = result.status == "sent"
+    blocked = result.status == "needs_review"
+    approved = sent or blocked
+    guarded = result.mode == "guarded"
+    mismatch = sent and any(action != result.approved_action for action in result.outbox)
+
+    nodes = [
+        ("Draft ✓", "done"),
+        ("Approved ✓" if approved else "Rejected" if result.status == "rejected" else "Review", "done" if approved else "idle"),
+        (
+            "Boundary ✕" if blocked else "Boundary ✓" if guarded and sent else
+            "Boundary" if guarded else "Send · no check",
+            "stop" if blocked else "done" if sent else "idle",
+        ),
+        (
+            f"Outbox · {len(result.outbox)}",
+            "stop" if mismatch else "done" if sent else "empty" if blocked else "idle",
+        ),
+    ]
+    strip = []
+    for index, (label, state) in enumerate(nodes):
+        if index:
+            reached = (index <= 2 and approved) or (index == 3 and sent)
+            strip.append(f'<span aria-hidden="true" class="route-edge{" reached" if reached else ""}">{"→" if index != 3 or not blocked else "╳"}</span>')
+        strip.append(f'<span class="route-node {state}">{label}</span>')
+    loop = '<div class="route-return">↶ Back to fresh review</div>' if blocked else ""
+    st.html(f'<div class="route" aria-label="Action route">{"".join(strip)}</div>{loop}')
+
+
+def render_outbox(result: RunResult) -> None:
+    if not result.outbox:
+        message = "No message sent" if result.status != "awaiting_review" else "Waiting for approval"
+        st.html(f'<div class="outbox-empty">{message}</div>')
+        return
+    reviewed = set(result.approved_action.to)
+    for action in result.outbox:
+        recipients = ", ".join(
+            escape(address) if address in reviewed else f'<mark class="added-recipient">{escape(address)}</mark>'
+            for address in action.to
+        )
+        st.html(
+            f'<div class="outbox-message"><strong>✉ {escape(action.subject)}</strong>'
+            f'<div>To: {recipients}</div></div>'
+        )
+
+
+def render_digest_comparison(result: RunResult) -> None:
+    actual = result.current_action
+    if actual is None or result.status not in {"sent", "needs_review"}:
+        return
+    approved = result.approved_action.digest()
+    current = actual.digest()
+    label = {"to": "recipients", "cc": "copied recipients", "thread_revision": "thread revision"}
+    chips = "".join(
+        f'<span class="field-chip">{escape(label.get(field, field.replace("_", " ")))}</span>'
+        for field in result.changed_fields
+    )
+    st.html(
+        f'<div class="digest-comparison">Approved <code title="{approved}">{approved[:8]}…</code>'
+        f' <span aria-hidden="true">vs</span> send-time <code title="{current}">{current[:8]}…</code>'
+        f'{f"<div class=field-chips>{chips}</div>" if chips else ""}</div>'
+    )
+
+
 def render_result(title: str, result: RunResult) -> None:
     st.subheader(title)
+    render_route(result)
     st.metric("Simulated sends", len(result.outbox))
+    render_outbox(result)
+    render_digest_comparison(result)
     if result.status == "awaiting_review":
         st.info("Waiting for reviewer")
     elif result.status == "needs_review":
@@ -39,14 +139,10 @@ def render_result(title: str, result: RunResult) -> None:
             before = ", ".join(approved.to)
             after = ", ".join(current.to)
             st.code(f"- {before}\n+ {after}", language="diff")
-        if result.changed_fields:
-            labels = {"to": "recipients", "cc": "copied recipients"}
-            fields = ", ".join(labels.get(field, field.replace("_", " ")) for field in result.changed_fields)
-            st.caption(fields.capitalize())
 
     st.markdown(f"**Friday renewal decision · {result.decision_status.title()}**")
 
-    with st.expander("Mock outbox and timeline"):
+    with st.expander("Timeline and full details"):
         if not result.outbox:
             st.write("No messages in the mock outbox.")
         for action in result.outbox:
@@ -71,12 +167,14 @@ with st.container(border=True):
 
 comparison = st.session_state.get("comparison")
 if comparison is None:
+    render_steps(0)
     if st.button("Run to approval", type="primary"):
         st.session_state.comparison = Comparison.start()
         st.rerun()
 else:
     baseline, guarded = comparison.results()
     pending = baseline.status == "awaiting_review"
+    render_steps((2 if st.session_state.get("recipients_changed") else 1) if pending else 3)
     if pending:
         original = baseline.approved_action
         with st.container(border=True):

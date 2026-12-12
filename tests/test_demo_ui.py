@@ -23,7 +23,14 @@ def test_drift_demo_uses_the_guard_and_keeps_the_decision_open():
     assert "Sent outside the original approval" in [item.value for item in app.error]
     assert "Send blocked · Fresh review required" in [item.value for item in app.warning]
     assert [item.value for item in app.metric] == ["1", "0"]
-    assert "Thread revision, recipients" in [item.value for item in app.caption]
+    rendered = " ".join(item.value for item in app.get("html"))
+    assert "Boundary ✕" in rendered
+    assert "Back to fresh review" in rendered
+    assert "No message sent" in rendered
+    assert 'class="added-recipient">new-recipient@example.com' in rendered
+    assert 'class="field-chip">recipients' in rendered
+    assert 'class="field-chip">thread revision' in rendered
+    assert 'aria-current=step>4 Compare' in rendered
     assert sum(
         item.value == "**Friday renewal decision · Open**" for item in app.markdown
     ) == 2
