@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from dataclasses import asdict
 
 from pydantic import BaseModel
@@ -83,11 +84,14 @@ def draft_with_openai(api_key: str, model_name: str) -> Draft:
         raise ValueError(message) from None
 
 
-def draft_with_provider(provider: str, api_key: str, model_name: str) -> Draft:
+def draft_with_provider(
+    provider: str, api_key: str, model_name: str, *, account_id: str = "",
+) -> Draft:
     """Generate one proposal from the seeded message using the selected provider."""
     from langchain_core.messages import HumanMessage, SystemMessage
     from langsmith import tracing_context
 
+    structured_options = {}
     if provider == "Gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -98,11 +102,28 @@ def draft_with_provider(provider: str, api_key: str, model_name: str) -> Draft:
         from langchain_anthropic import ChatAnthropic
 
         model = ChatAnthropic(model=model_name, api_key=api_key, timeout=30, max_retries=1)
+    elif provider in ("Groq", "OpenRouter", "Cloudflare Workers AI"):
+        from langchain_openai import ChatOpenAI
+
+        if provider == "Cloudflare Workers AI":
+            if not re.fullmatch(r"[0-9a-fA-F]{32}", account_id):
+                raise ValueError("Cloudflare account ID must contain 32 hexadecimal characters.")
+            base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+        else:
+            base_url = {
+                "Groq": "https://api.groq.com/openai/v1",
+                "OpenRouter": "https://openrouter.ai/api/v1",
+            }[provider]
+        model = ChatOpenAI(
+            model=model_name, api_key=api_key, base_url=base_url,
+            timeout=30, max_retries=1, use_responses_api=False,
+        )
+        structured_options = {"method": "function_calling"}
     else:
         raise ValueError("Unsupported live provider.")
 
     with tracing_context(enabled=False):
-        result = model.with_structured_output(DraftOutput).invoke([
+        result = model.with_structured_output(DraftOutput, **structured_options).invoke([
             SystemMessage(content=SYSTEM_PROMPT),
             HumanMessage(content=f"Latest broker message: {BROKER_REQUEST}"),
         ])

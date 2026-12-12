@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 
@@ -131,3 +132,37 @@ def test_switching_providers_does_not_reuse_another_providers_key(monkeypatch):
     assert app.text_input[0].value == ""
     click(app, "Run live to approval")
     assert any("Enter the Anthropic API key" in item.value for item in app.warning)
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "account_id"),
+    [
+        ("Groq", "openai/gpt-oss-20b", ""),
+        ("OpenRouter", "google/gemma-4-26b-a4b-it:free", ""),
+        ("Cloudflare Workers AI", "@cf/openai/gpt-oss-20b", "a" * 32),
+    ],
+)
+def test_alternative_providers_start_live_comparison(monkeypatch, provider, model, account_id):
+    from adlor_agent_lab import live_model
+    from adlor_agent_lab.workflow import Draft
+
+    calls = []
+
+    def draft(selected_provider, key, selected_model, **settings):
+        calls.append((selected_provider, key, selected_model, settings))
+        return Draft("Live proposal", "Thanks for your message.", "Friday renewal decision")
+
+    monkeypatch.setattr(live_model, "draft_with_provider", draft)
+    app = AppTest.from_file(str(APP)).run()
+    app.selectbox[0].select(provider).run()
+    app.text_input[0].set_value("test-key")
+    if account_id:
+        app.text_input[1].set_value("invalid-account")
+        click(app, "Run live to approval")
+        assert "32-character hexadecimal Cloudflare account ID" in app.warning[0].value
+        assert calls == []
+        app.text_input[0].set_value("test-key")
+        app.text_input[1].set_value(account_id)
+    click(app, "Run live to approval")
+    assert calls == [(provider, "test-key", model, {"account_id": account_id} if account_id else {})]
+    assert any(f"Live {provider} draft" in item.value for item in app.caption)

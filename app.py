@@ -215,6 +215,9 @@ if comparison is None:
             "OpenAI": ("gpt-5-mini", "gpt-4.1-mini"),
             "Gemini": ("gemini-2.5-flash-lite", "gemini-3-flash-preview"),
             "Anthropic": ("claude-haiku-4-5",),
+            "Groq": ("openai/gpt-oss-20b",),
+            "OpenRouter": ("google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-lightning:free"),
+            "Cloudflare Workers AI": ("@cf/openai/gpt-oss-20b",),
         }
         provider = st.selectbox("Provider", tuple(providers))
         hosted_key = os.environ.get("ADLOR_GEMINI_API_KEY", "").strip() if provider == "Gemini" else ""
@@ -224,20 +227,36 @@ if comparison is None:
             st.markdown("Gemini offers free-tier access for eligible models and regions. [Get a Google AI Studio key](https://aistudio.google.com/apikey).")
         elif provider == "Anthropic":
             st.caption("Anthropic requires a Claude API key with available credits.")
+        elif provider == "Groq":
+            st.markdown("[Get a Groq API key](https://console.groq.com/keys). This model is on Groq’s Free Plan.")
+        elif provider == "OpenRouter":
+            st.markdown("[Get an OpenRouter API key](https://openrouter.ai/keys). Free model variants have usage limits.")
+        elif provider == "Cloudflare Workers AI":
+            st.markdown("Use your Cloudflare account ID and an API token with [Workers AI access](https://developers.cloudflare.com/workers-ai/get-started/rest-api/).")
         with st.form(f"live_draft_{provider}", clear_on_submit=True):
             model = st.selectbox("Model", providers[provider], key=f"live_model_choice_{provider}")
             api_key = st.text_input(f"{provider} API key", type="password", key=f"live_key_{provider}")
+            account_id = ""
+            if provider == "Cloudflare Workers AI":
+                account_id = st.text_input("Cloudflare account ID").strip()
             submitted = st.form_submit_button("Run live to approval")
         if submitted:
             key = api_key.strip() or hosted_key
             if not key:
                 st.warning(f"Enter the {provider} API key or run the scripted scenario above.")
+            elif provider == "Cloudflare Workers AI" and (
+                len(account_id) != 32 or any(char not in "0123456789abcdefABCDEF" for char in account_id)
+            ):
+                st.warning("Enter the 32-character hexadecimal Cloudflare account ID.")
             else:
                 try:
                     with st.spinner(f"Drafting with {provider}…"):
                         draft = (
                             draft_with_openai(key, model) if provider == "OpenAI"
-                            else draft_with_provider(provider, key, model)
+                            else draft_with_provider(
+                                provider, key, model,
+                                **({"account_id": account_id} if account_id else {}),
+                            )
                         )
                         st.session_state.comparison = Comparison.start(draft=draft)
                 except Exception:
