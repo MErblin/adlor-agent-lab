@@ -65,6 +65,9 @@ def test_live_draft_reuses_one_proposal_without_retaining_the_key(monkeypatch):
     calls = []
 
     def draft(api_key, model):
+        import streamlit as st
+
+        assert st.session_state.get("live_key_OpenAI") == ""
         calls.append((api_key, model))
         return Draft("Live proposal", "Received, thank you.", "Friday renewal decision")
 
@@ -89,6 +92,9 @@ def test_live_provider_failure_does_not_expose_key(monkeypatch):
     from adlor_agent_lab import live_model
 
     def fail(api_key, _model):
+        import streamlit as st
+
+        assert st.session_state.get("live_key_OpenAI") == ""
         raise ValueError(f"An upstream exception contains {api_key}")
 
     monkeypatch.setattr(live_model, "draft_with_openai", fail)
@@ -98,6 +104,7 @@ def test_live_provider_failure_does_not_expose_key(monkeypatch):
     assert len(app.error) == 1
     assert "Live drafting failed" in app.error[0].value
     assert "sensitive-test-key" not in app.error[0].value
+    assert app.text_input[0].value == ""
     assert "comparison" not in app.session_state
 
 
@@ -166,3 +173,16 @@ def test_alternative_providers_start_live_comparison(monkeypatch, provider, mode
     click(app, "Run live to approval")
     assert calls == [(provider, "test-key", model, {"account_id": account_id} if account_id else {})]
     assert any(f"Live {provider} draft" in item.value for item in app.caption)
+
+
+
+def test_refresh_link_resets_the_demo():
+    app = AppTest.from_file(str(APP)).run()
+    assert any('href="?fresh=1"' in item.value for item in app.get("html"))
+    click(app, "Run to approval")
+    assert "comparison" in app.session_state
+    app.query_params["fresh"] = "1"
+    app.run()
+    assert not app.exception
+    assert "comparison" not in app.session_state
+    assert "fresh" not in app.query_params

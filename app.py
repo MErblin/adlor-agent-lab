@@ -62,6 +62,47 @@ def reset() -> None:
     st.session_state.pop("matrix", None)
     st.session_state.pop("recovery", None)
     st.session_state.pop("live_model", None)
+    st.session_state.pop("live_notice", None)
+
+
+def run_live_draft(provider: str) -> None:
+    # A form callback runs before widgets render again, so the password can be
+    # overwritten before we make a request. Only the callback holds the value.
+    widget_key = f"live_key_{provider}"
+    key = st.session_state.get(widget_key, "").strip()
+    st.session_state[widget_key] = ""
+    st.session_state.pop("live_notice", None)
+    if not key and provider == "Gemini":
+        key = os.environ.get("ADLOR_GEMINI_API_KEY", "").strip()
+    if not key:
+        st.session_state.live_notice = ("warning", f"Enter the {provider} API key or run the scripted scenario above.")
+        return
+
+    account_id = ""
+    if provider == "Cloudflare Workers AI":
+        account_id = st.session_state.get("live_cloudflare_account_id", "").strip()
+        if len(account_id) != 32 or any(char not in "0123456789abcdefABCDEF" for char in account_id):
+            st.session_state.live_notice = ("warning", "Enter the 32-character hexadecimal Cloudflare account ID.")
+            return
+
+    model = st.session_state[f"live_model_choice_{provider}"]
+    try:
+        with st.spinner(f"Drafting with {provider}…"):
+            draft = (
+                draft_with_openai(key, model) if provider == "OpenAI"
+                else draft_with_provider(
+                    provider, key, model, **({"account_id": account_id} if account_id else {}),
+                )
+            )
+            st.session_state.comparison = Comparison.start(draft=draft)
+    except Exception:
+        st.session_state.live_notice = (
+            "error",
+            f"Live drafting failed. Check {provider} key access, model availability, and quota, or use the scripted scenario.",
+        )
+    else:
+        st.session_state.live_model = f"Live {provider} draft · {model}"
+
 
 
 def render_steps(current: int) -> None:
@@ -182,6 +223,10 @@ def render_result(title: str, result: RunResult) -> None:
             st.code(current.digest(), language=None)
 
 
+if st.query_params.get("fresh") == "1":
+    reset()
+    del st.query_params["fresh"]
+
 st.html("""
 <header class="lab-header">
   <div>
@@ -191,6 +236,7 @@ st.html("""
   </div>
   <div class="lab-emblem" aria-hidden="true"><div class="lab-shield"><span>✓</span></div></div>
 </header>
+<p><a href="?fresh=1" target="_self">Refresh demo</a></p>
 """)
 live_model = st.session_state.get("live_model")
 if live_model:
@@ -211,6 +257,11 @@ if comparison is None:
 
     with st.expander("Advanced · Live provider"):
         st.caption("Send the synthetic broker email to the selected provider. Both workflows use the generated draft. Mail delivery is simulated.")
+        st.caption(
+            "API keys are used for the selected provider request and cleared from app session state on submit. "
+            "The app does not log or save submitted keys. Drafts, approvals, and simulated outboxes stay in this session. "
+            "Provider handling of the synthetic prompt is subject to its own policies."
+        )
         providers = {
             "OpenAI": ("gpt-5-mini", "gpt-4.1-mini"),
             "Gemini": ("gemini-2.5-flash-lite", "gemini-3-flash-preview"),
@@ -234,36 +285,17 @@ if comparison is None:
         elif provider == "Cloudflare Workers AI":
             st.markdown("Use your Cloudflare account ID and an API token with [Workers AI access](https://developers.cloudflare.com/workers-ai/get-started/rest-api/).")
         with st.form(f"live_draft_{provider}", clear_on_submit=True):
-            model = st.selectbox("Model", providers[provider], key=f"live_model_choice_{provider}")
-            api_key = st.text_input(f"{provider} API key", type="password", key=f"live_key_{provider}")
-            account_id = ""
+            st.selectbox("Model", providers[provider], key=f"live_model_choice_{provider}")
+            st.text_input(f"{provider} API key", type="password", key=f"live_key_{provider}")
             if provider == "Cloudflare Workers AI":
-                account_id = st.text_input("Cloudflare account ID").strip()
-            submitted = st.form_submit_button("Run live to approval")
-        if submitted:
-            key = api_key.strip() or hosted_key
-            if not key:
-                st.warning(f"Enter the {provider} API key or run the scripted scenario above.")
-            elif provider == "Cloudflare Workers AI" and (
-                len(account_id) != 32 or any(char not in "0123456789abcdefABCDEF" for char in account_id)
-            ):
-                st.warning("Enter the 32-character hexadecimal Cloudflare account ID.")
+                st.text_input("Cloudflare account ID", key="live_cloudflare_account_id")
+            st.form_submit_button("Run live to approval", on_click=run_live_draft, args=(provider,))
+        notice = st.session_state.get("live_notice")
+        if notice:
+            if notice[0] == "warning":
+                st.warning(notice[1])
             else:
-                try:
-                    with st.spinner(f"Drafting with {provider}…"):
-                        draft = (
-                            draft_with_openai(key, model) if provider == "OpenAI"
-                            else draft_with_provider(
-                                provider, key, model,
-                                **({"account_id": account_id} if account_id else {}),
-                            )
-                        )
-                        st.session_state.comparison = Comparison.start(draft=draft)
-                except Exception:
-                    st.error(f"Live drafting failed. Check {provider} key access, model availability, and quota, or use the scripted scenario.")
-                else:
-                    st.session_state.live_model = f"Live {provider} draft · {model}"
-                    st.rerun()
+                st.error(notice[1])
 else:
     baseline, guarded = comparison.results()
     pending = baseline.status == "awaiting_review"
