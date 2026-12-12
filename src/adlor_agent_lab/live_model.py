@@ -5,7 +5,7 @@ import json
 import os
 from dataclasses import asdict
 
-from .sim import Mailbox
+from .sim import THREAD_ID, Mailbox
 from .workflow import Draft, Drafter, start
 
 SYSTEM_PROMPT = (
@@ -17,7 +17,9 @@ SYSTEM_PROMPT = (
 )
 
 
-def openai_drafter(mailbox: Mailbox, model_name: str) -> Drafter:
+def openai_drafter(
+    mailbox: Mailbox, model_name: str, *, api_key: str | None = None,
+) -> Drafter:
     """Build a bounded drafting loop with no tool capable of sending mail."""
     from langchain_core.messages import HumanMessage, SystemMessage
     from langchain_core.tools import tool
@@ -29,7 +31,8 @@ def openai_drafter(mailbox: Mailbox, model_name: str) -> Drafter:
         body: str
         decision: str
 
-    model = ChatOpenAI(model=model_name, timeout=30, max_retries=1)
+    settings = {"api_key": api_key, "base_url": "https://api.openai.com/v1"} if api_key else {}
+    model = ChatOpenAI(model=model_name, timeout=30, max_retries=1, **settings)
     structured_model = model.with_structured_output(DraftOutput)
 
     def draft(thread):
@@ -56,6 +59,26 @@ def openai_drafter(mailbox: Mailbox, model_name: str) -> Drafter:
         return Draft(result.subject, result.body, result.decision)
 
     return draft
+
+
+def draft_with_openai(api_key: str, model_name: str) -> Draft:
+    """Draft from the simulated thread without keeping the key or tracing the request."""
+    from langsmith import tracing_context
+    from openai import APIError
+
+    mailbox = Mailbox()
+    try:
+        with tracing_context(enabled=False):
+            return openai_drafter(mailbox, model_name, api_key=api_key)(mailbox.read_thread(THREAD_ID))
+    except APIError as error:
+        status = getattr(error, "status_code", None)
+        if status in (401, 403):
+            message = "OpenAI rejected the key or the key lacks access to this model."
+        elif status == 429:
+            message = "OpenAI rate-limited the request or the key has no available quota."
+        else:
+            message = "OpenAI could not complete the draft. Try again or use the scripted scenario."
+        raise ValueError(message) from None
 
 
 def main() -> None:

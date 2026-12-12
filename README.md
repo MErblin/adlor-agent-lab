@@ -24,6 +24,12 @@ streamlit run app.py
 3. **Prepare fresh review** to see a draft from the current thread. Approve it
    to produce one guarded send, or reject it to keep the guarded outbox empty.
 
+For a live draft on the [public Streamlit demo](https://adlor-agent-lab-hackathon.streamlit.app/),
+open **Advanced · Live provider**, choose an OpenAI model, enter your own API key,
+and select **Run live to approval**. This sends only the synthetic broker case to
+OpenAI. Both sides and the fresh review share the generated draft. For live
+agent tool calls over MCP, use the separate terminal command below.
+
 The Friday renewal decision stays open. Sending an acknowledgment leaves the
 business decision with the reviewer. All mail is simulated.
 
