@@ -11,6 +11,7 @@ def reset() -> None:
     st.session_state.pop("comparison", None)
     st.session_state.pop("recipients_changed", None)
     st.session_state.pop("matrix", None)
+    st.session_state.pop("recovery", None)
 
 
 def render_result(title: str, result: RunResult) -> None:
@@ -46,7 +47,7 @@ def render_result(title: str, result: RunResult) -> None:
         for event in result.trace:
             st.write(event.replace("_", " ").capitalize())
         if approved is not None:
-            st.caption("Original review digest")
+            st.caption("Reviewed action digest")
             st.code(approved.digest(), language=None)
         if current is not None:
             st.caption("Current action digest")
@@ -96,6 +97,25 @@ else:
         render_result("Approval only", baseline)
     with right.container(border=True):
         render_result("Send-time guard", guarded)
+
+    if guarded.reason == "StaleApproval":
+        recovery = st.session_state.get("recovery")
+        if recovery is None and st.button("Prepare fresh review"):
+            st.session_state.recovery = comparison.start_recovery()
+            st.rerun()
+        if recovery is not None:
+            with st.container(border=True):
+                action = recovery.approved_action
+                st.text(f"To: {', '.join(action.to)}\nSubject: {action.subject}\n\n{action.body}")
+                if recovery.status == "awaiting_review":
+                    approve, reject = st.columns(2)
+                    if approve.button("Approve updated draft", type="primary"):
+                        st.session_state.recovery = comparison.submit_recovery(True)
+                        st.rerun()
+                    if reject.button("Reject updated draft"):
+                        st.session_state.recovery = comparison.submit_recovery(False)
+                        st.rerun()
+                render_result("Fresh review", recovery)
 
     st.button("Reset comparison", on_click=reset)
 

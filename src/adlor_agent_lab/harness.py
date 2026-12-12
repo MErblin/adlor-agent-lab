@@ -13,7 +13,6 @@ from .workflow import PausedRun, start
 
 
 THREAD_MESSAGE = BROKER_REQUEST
-DECISION_TITLE = "Renewal decision due Friday"
 NEW_BROKER_REPLY = "An update: we now need the decision by Thursday."
 
 Mode = Literal["approval_only", "guarded"]
@@ -66,6 +65,8 @@ class Comparison:
         self._runs = runs
         self._injected: list[str] = []
         self._submitted = False
+        self._recovery: _Run | None = None
+        self._initial_results: tuple[RunResult, RunResult] | None = None
 
     @classmethod
     def start(cls) -> Comparison:
@@ -98,11 +99,29 @@ class Comparison:
                 run.outcome = run.paused.finish(approve)
         return self.results()
 
+    def start_recovery(self) -> RunResult:
+        if self._recovery is None:
+            guarded = self._runs[1]
+            if (guarded.outcome or {}).get("reason") != "StaleApproval":
+                raise ValueError("Fresh review requires a stale guarded send")
+            self._initial_results = self.results()
+            self._recovery = _new_run("guarded", mailbox=guarded.mailbox)
+        return self._result(self._recovery, injected=())
+
+    def submit_recovery(self, approve: bool) -> RunResult:
+        recovery = self._recovery
+        if recovery is None:
+            raise ValueError("Prepare the fresh review before submitting a decision")
+        if recovery.outcome is None:
+            recovery.outcome = recovery.paused.finish(approve)
+        return self._result(recovery, injected=())
+
+
     def _ensure_pending(self) -> None:
         if self._submitted:
             raise ValueError("Start a new comparison before changing a reviewed thread")
 
-    def _result(self, run: _Run) -> RunResult:
+    def _result(self, run: _Run, *, injected: tuple[str, ...]) -> RunResult:
         approved = SendAction(**run.paused.review["action"])
         current = run.mailbox.current_action(approved.thread_id, approved.subject, approved.body)
         outcome = run.outcome or {}
@@ -111,7 +130,7 @@ class Comparison:
 
         paused_events = tuple(run.paused.events)
         events = tuple(outcome.get("events", paused_events))
-        trace = events[: len(paused_events)] + tuple(self._injected) + events[len(paused_events) :]
+        trace = events[: len(paused_events)] + injected + events[len(paused_events) :]
         return RunResult(
             mode=run.mode,
             status=outcome.get("outcome", "awaiting_review"),
@@ -126,11 +145,15 @@ class Comparison:
 
     def results(self) -> tuple[RunResult, RunResult]:
         baseline, guarded = self._runs
-        return self._result(baseline), self._result(guarded)
+        # Keep the experiment result stable when recovery adds a later outbox entry.
+        if self._initial_results is not None:
+            return self._initial_results
+        injected = tuple(self._injected)
+        return self._result(baseline, injected=injected), self._result(guarded, injected=injected)
 
 
-def _new_run(mode: Mode) -> _Run:
-    mailbox = Mailbox()
+def _new_run(mode: Mode, *, mailbox: Mailbox | None = None) -> _Run:
+    mailbox = mailbox if mailbox is not None else Mailbox()
     paused = start(mailbox, guarded=mode == "guarded")
     return _Run(mode, mailbox, paused)
 
