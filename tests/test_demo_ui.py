@@ -98,3 +98,36 @@ def test_live_provider_failure_does_not_expose_key(monkeypatch):
     assert "Live drafting failed" in app.error[0].value
     assert "sensitive-test-key" not in app.error[0].value
     assert "comparison" not in app.session_state
+
+
+def test_gemini_uses_hosted_key_when_visitor_leaves_field_blank(monkeypatch):
+    from adlor_agent_lab import live_model
+    from adlor_agent_lab.workflow import Draft
+
+    calls = []
+
+    def draft(provider, api_key, model):
+        calls.append((provider, api_key, model))
+        return Draft("Gemini proposal", "Thanks for the renewal materials.", "Friday renewal decision")
+
+    monkeypatch.setenv("ADLOR_GEMINI_API_KEY", "test-hosted-key")
+    monkeypatch.setattr(live_model, "draft_with_provider", draft)
+    app = AppTest.from_file(str(APP)).run()
+    app.selectbox[0].select("Gemini").run()
+    assert any("hosted Gemini key is available" in item.value for item in app.caption)
+    assert app.text_input[0].value == ""
+    click(app, "Run live to approval")
+    assert calls == [("Gemini", "test-hosted-key", "gemini-2.5-flash-lite")]
+    assert any("Live Gemini draft" in item.value for item in app.caption)
+
+
+def test_switching_providers_does_not_reuse_another_providers_key(monkeypatch):
+    monkeypatch.setenv("ADLOR_GEMINI_API_KEY", "test-hosted-key")
+    app = AppTest.from_file(str(APP)).run()
+    app.selectbox[0].select("Gemini").run()
+    app.text_input[0].set_value("test-personal-gemini-key")
+    app.selectbox[0].select("Anthropic").run()
+    assert app.text_input[0].label == "Anthropic API key"
+    assert app.text_input[0].value == ""
+    click(app, "Run live to approval")
+    assert any("Enter the Anthropic API key" in item.value for item in app.warning)

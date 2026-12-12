@@ -25,10 +25,17 @@ streamlit run app.py
    to produce one guarded send, or reject it to keep the guarded outbox empty.
 
 For a live draft on the [public Streamlit demo](https://adlor-agent-lab-hackathon.streamlit.app/),
-open **Advanced · Live provider**, choose an OpenAI model, enter your own API key,
-and select **Run live to approval**. This sends only the synthetic broker case to
-OpenAI. Both sides and the fresh review share the generated draft. For live
-agent tool calls over MCP, use the separate terminal command below.
+open **Advanced · Live provider**, choose Gemini, OpenAI, or Anthropic, enter
+your provider key, and select **Run live to approval**. Only the synthetic broker
+case goes to the chosen provider. Both sides and the fresh review share the
+generated draft. The separate terminal command below runs live MCP tool calls.
+
+Gemini has a [free API tier for eligible models and regions](https://ai.google.dev/gemini-api/docs/billing).
+Its API still requires a [Google AI Studio key](https://aistudio.google.com/apikey).
+An app owner can set `ADLOR_GEMINI_API_KEY` in the Streamlit deployment’s
+Secrets to allow visitors to leave the key field blank. Use a restricted,
+quota-limited key for a public deployment. Anthropic requires a Claude API
+key with available credits. The scripted scenario is always key-free.
 
 The Friday renewal decision stays open. Sending an acknowledgment leaves the
 business decision with the reviewer. All mail is simulated.
