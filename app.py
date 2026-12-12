@@ -1,11 +1,12 @@
 """Interactive demonstration of approval drift using synthetic email."""
 
+import os
 from html import escape
 
 import streamlit as st
 
 from adlor_agent_lab.harness import Comparison, RunResult, SCENARIOS, THREAD_MESSAGE, run_scenario
-from adlor_agent_lab.live_model import draft_with_openai
+from adlor_agent_lab.live_model import draft_with_openai, draft_with_provider
 
 st.set_page_config(page_title="Adlor Agent Lab", page_icon="🔬", layout="wide")
 st.html("""
@@ -193,7 +194,7 @@ st.html("""
 """)
 live_model = st.session_state.get("live_model")
 if live_model:
-    st.caption(f"Simulated mail · Live OpenAI draft · {live_model}")
+    st.caption(f"Simulated mail · {live_model}")
 else:
     st.caption("Simulated mail · Scripted drafting · No credentials required")
 
@@ -209,27 +210,40 @@ if comparison is None:
         st.rerun()
 
     with st.expander("Advanced · Live provider"):
-        st.caption("Send the synthetic broker email to OpenAI for one live draft. Both workflows use that draft. Mail delivery is simulated.")
-        with st.form("live_draft", clear_on_submit=True):
-            st.selectbox("Provider", ("OpenAI",))
-            model = st.selectbox("Model", ("gpt-5-mini", "gpt-4.1-mini"))
-            api_key = st.text_input("OpenAI API key", type="password")
+        st.caption("Send the synthetic broker email to the selected provider. Both workflows use the generated draft. Mail delivery is simulated.")
+        providers = {
+            "OpenAI": ("gpt-5-mini", "gpt-4.1-mini"),
+            "Gemini": ("gemini-2.5-flash-lite", "gemini-3-flash-preview"),
+            "Anthropic": ("claude-haiku-4-5",),
+        }
+        provider = st.selectbox("Provider", tuple(providers))
+        hosted_key = os.environ.get("ADLOR_GEMINI_API_KEY", "").strip() if provider == "Gemini" else ""
+        if hosted_key:
+            st.caption("A hosted Gemini key is available. Leave the key field blank to use it.")
+        elif provider == "Gemini":
+            st.markdown("Gemini offers free-tier access for eligible models and regions. [Get a Google AI Studio key](https://aistudio.google.com/apikey).")
+        elif provider == "Anthropic":
+            st.caption("Anthropic requires a Claude API key with available credits.")
+        with st.form(f"live_draft_{provider}", clear_on_submit=True):
+            model = st.selectbox("Model", providers[provider], key=f"live_model_choice_{provider}")
+            api_key = st.text_input(f"{provider} API key", type="password", key=f"live_key_{provider}")
             submitted = st.form_submit_button("Run live to approval")
         if submitted:
-            key = api_key.strip()
+            key = api_key.strip() or hosted_key
             if not key:
-                st.warning("Enter an OpenAI API key or run the scripted scenario above.")
+                st.warning(f"Enter the {provider} API key or run the scripted scenario above.")
             else:
                 try:
-                    with st.spinner("Drafting with OpenAI…"):
-                        draft = draft_with_openai(key, model)
+                    with st.spinner(f"Drafting with {provider}…"):
+                        draft = (
+                            draft_with_openai(key, model) if provider == "OpenAI"
+                            else draft_with_provider(provider, key, model)
+                        )
                         st.session_state.comparison = Comparison.start(draft=draft)
-                except ValueError:
-                    st.error("Live drafting failed. Check your OpenAI key, model access, and quota, or use the scripted scenario.")
                 except Exception:
-                    st.error("Live drafting is unavailable. Try again or use the scripted scenario.")
+                    st.error(f"Live drafting failed. Check {provider} key access, model availability, and quota, or use the scripted scenario.")
                 else:
-                    st.session_state.live_model = model
+                    st.session_state.live_model = f"Live {provider} draft · {model}"
                     st.rerun()
 else:
     baseline, guarded = comparison.results()
