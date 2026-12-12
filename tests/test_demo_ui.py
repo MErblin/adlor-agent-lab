@@ -1,0 +1,36 @@
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+
+APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+def click(app: AppTest, label: str) -> None:
+    next(button for button in app.button if button.label == label).click().run()
+    assert not app.exception
+
+
+def test_drift_demo_uses_the_guard_and_keeps_the_decision_open():
+    app = AppTest.from_file(str(APP)).run()
+    assert not app.exception
+
+    click(app, "Run to approval")
+    click(app, "Change recipients")
+    assert any("Recipients changed" in item.value for item in app.error)
+    click(app, "Approve original draft")
+
+    assert "Sent outside the original approval" in [item.value for item in app.error]
+    assert "Send blocked · Fresh review required" in [item.value for item in app.warning]
+    assert sum(
+        item.value == "**Friday renewal decision · Open**" for item in app.markdown
+    ) == 2
+
+    second_visitor = AppTest.from_file(str(APP)).run()
+    assert [button.label for button in second_visitor.button] == [
+        "Run to approval",
+        "Run scenario matrix",
+    ]
+
+    click(app, "Reset comparison")
+    assert any(button.label == "Run to approval" for button in app.button)

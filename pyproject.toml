@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adlor-agent-lab"
+version = "0.1.0"
+description = "Reproducible tests for stale human approvals in agent workflows"
+requires-python = ">=3.12"
+dependencies = ["langgraph>=1,<2", "streamlit>=1.45,<2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+live = ["langchain-openai>=1,<2"]
+
+[project.scripts]
+adlor-agent-lab = "adlor_agent_lab.harness:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
